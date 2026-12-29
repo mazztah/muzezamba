@@ -85,15 +85,62 @@ const FIGURE_CSS = `
 `;
 
 /** Gezeichneter Kontrabass: Saite schwingt, Greifhand wandert, Finger bzw. Bogen spielen. */
-function BassFigure({ anim }: { anim: { s: number; pos: number; tech: KbTech; n: number; on: boolean } | null }) {
+function BassFigure({ anim, onPlay, onRelease }: {
+  anim: { s: number; pos: number; tech: KbTech; n: number; on: boolean } | null;
+  onPlay: (id: string, s: number, pos: number) => void;
+  onRelease: (id: string) => void;
+}) {
+  const grip = useRef([0, 0, 0, 0]); // gegriffene Lage je Saite
+  const touching = useRef(new Map<number, string>());
+  const cursor = useRef({ s: 3, pos: 0 }); // für die Pfeiltasten
+
+  // Zeigerposition -> Saite und Lage. Unten am Steg wird die zuletzt gegriffene Lage gezupft.
+  const hitTest = (e: React.PointerEvent<SVGSVGElement>) => {
+    const m = e.currentTarget.getScreenCTM();
+    if (!m) return null;
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    if (pt.x < 66 || pt.x > 134 || pt.y < 44 || pt.y > 310) return null;
+    const s = Math.min(3, Math.max(0, Math.round((121 - pt.x) / 14)));
+    const neck = pt.y < 240;
+    const pos = neck ? Math.min(12, Math.max(0, Math.round((pt.y - 56) / 14))) : grip.current[s];
+    return { s, pos, key: `${neck ? 'n' : 'b'}-${s}-${pos}` };
+  };
+  const touch = (e: React.PointerEvent<SVGSVGElement>) => {
+    const h = hitTest(e);
+    if (!h || touching.current.get(e.pointerId) === h.key) return;
+    touching.current.set(e.pointerId, h.key);
+    grip.current[h.s] = h.pos; cursor.current = { s: h.s, pos: h.pos };
+    onPlay(`f${e.pointerId}`, h.s, h.pos);
+  };
+  const end = (e: React.PointerEvent) => {
+    if (touching.current.delete(e.pointerId)) onRelease(`f${e.pointerId}`);
+  };
+  const keyDown = (e: React.KeyboardEvent) => {
+    const c = cursor.current;
+    const step: Record<string, [number, number]> = {
+      ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], ' ': [0, 0], Enter: [0, 0],
+    };
+    const d = step[e.key];
+    if (!d) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    c.s = Math.min(3, Math.max(0, c.s + d[0])); c.pos = Math.min(12, Math.max(0, c.pos + d[1]));
+    grip.current[c.s] = c.pos;
+    onPlay('fkey', c.s, c.pos);
+  };
   const on = !!anim?.on;
-  const x = (s: number) => 109 - s * 6; // s=0 ist die G-Saite (rechts), E links
-  const stopY = 62 + (anim?.pos ?? 0) * 9;
+  const x = (s: number) => 121 - s * 14; // s=0 ist die G-Saite (rechts), E links
+  const stopY = 56 + (anim?.pos ?? 0) * 14;
   const arco = anim?.tech === 'arco';
   const move = !on ? undefined : arco ? 'kb-bow 1.1s ease-in-out infinite'
     : anim!.tech === 'slap' ? 'kb-slap .4s ease-in' : 'kb-pluck .45s ease-out';
   return (
-    <svg viewBox="0 0 200 360" className="kb-fig mx-auto mb-3 block h-72 sm:h-80" role="img" aria-label="Kontrabass-Animation">
+    <svg viewBox="0 0 200 360" className="kb-fig mx-auto mb-3 block h-[30rem] max-w-full touch-none select-none cursor-pointer"
+      role="application" tabIndex={0} aria-label="Spielbarer Kontrabass: Pfeiltasten wählen Saite und Lage, Leertaste spielt"
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId); touch(e); }}
+      onPointerMove={(e) => { if (touching.current.has(e.pointerId)) touch(e); }}
+      onPointerUp={end} onPointerCancel={end}
+      onKeyDown={keyDown} onKeyUp={() => onRelease('fkey')} onBlur={() => onRelease('fkey')}>
       <style>{FIGURE_CSS}</style>
       <g key={`b${anim?.n}`} style={{ transformOrigin: '100px 250px', animation: on && !arco ? 'kb-body .35s ease-out' : undefined }}>
         <path d="M100 130C70 130 52 142 52 168C52 190 70 196 70 214C70 232 38 240 38 278C38 318 66 336 100 336C134 336 162 318 162 278C162 240 130 232 130 214C130 196 148 190 148 168C148 142 130 130 100 130Z"
@@ -101,11 +148,12 @@ function BassFigure({ anim }: { anim: { s: number; pos: number; tech: KbTech; n:
         <path d="M68 222q-10 18 0 40M132 222q10 18 0 40" fill="none" stroke="#2a1204" strokeWidth="4" strokeLinecap="round" />
       </g>
       <path d="M100 336v20" stroke="#999" strokeWidth="4" />
-      <rect x="86" y="44" width="28" height="190" rx="4" fill="#1c100a" />
+      <rect x="68" y="44" width="64" height="196" rx="5" fill="#1c100a" />
+      {[5, 7, 12].map((p) => <circle key={p} cx="100" cy={56 + p * 14} r="3" fill="#e8d8b0" opacity=".6" />)}
       <path d="M92 46V22a11 11 0 1 1 16 9V46" fill="#7a3d14" stroke="#4a2208" strokeWidth="2" />
       <path d="M92 28H78M108 40h14M92 40H78" stroke="#c9b27c" strokeWidth="4" strokeLinecap="round" />
-      <rect x="82" y="262" width="36" height="6" fill="#e8d8b0" />
-      <path d="M86 296h28l-6 34H92z" fill="#1c100a" />
+      <rect x="70" y="286" width="60" height="6" fill="#e8d8b0" />
+      <path d="M72 298h56l-18 32H90z" fill="#1c100a" />
       {STRINGS.map((s, i) => {
         const hit = on && anim!.s === i;
         return (
@@ -115,21 +163,21 @@ function BassFigure({ anim }: { anim: { s: number; pos: number; tech: KbTech; n:
       })}
       {/* Greifhand: wandert mit der Lage am Griffbrett */}
       <g style={{ transform: `translateY(${stopY}px)`, transition: 'transform .12s ease-out', opacity: anim && anim.pos > 0 ? 1 : 0.45 }}>
-        <ellipse cx="74" cy="0" rx="13" ry="10" fill="#e0ac85" />
-        <path d={`M80 0H${x(anim?.s ?? 3)}`} stroke="#e0ac85" strokeWidth="7" strokeLinecap="round" />
+        <ellipse cx="58" cy="0" rx="13" ry="10" fill="#e0ac85" />
+        <path d={`M64 0H${x(anim?.s ?? 3)}`} stroke="#e0ac85" strokeWidth="7" strokeLinecap="round" />
       </g>
       {/* Spielhand: zupft, slappt oder führt den Bogen */}
       <g key={`h${anim?.n}`} style={{ animation: move }}>
         {arco ? (
           <>
-            <path d="M46 252H160" stroke="#d9b98a" strokeWidth="4" strokeLinecap="round" />
-            <path d="M52 257H156" stroke="#f4efe0" strokeWidth="2" />
-            <ellipse cx="164" cy="255" rx="14" ry="10" fill="#e0ac85" />
+            <path d="M46 262H160" stroke="#d9b98a" strokeWidth="4" strokeLinecap="round" />
+            <path d="M52 267H156" stroke="#f4efe0" strokeWidth="2" />
+            <ellipse cx="164" cy="265" rx="14" ry="10" fill="#e0ac85" />
           </>
         ) : (
           <>
-            <ellipse cx="142" cy="238" rx="15" ry="11" fill="#e0ac85" />
-            <path d={`M134 238L${x(anim?.s ?? 1) + 3} 244`} stroke="#e0ac85" strokeWidth="8" strokeLinecap="round" />
+            <ellipse cx="156" cy="256" rx="15" ry="11" fill="#e0ac85" />
+            <path d={`M148 256L${x(anim?.s ?? 1) + 3} 262`} stroke="#e0ac85" strokeWidth="8" strokeLinecap="round" />
           </>
         )}
       </g>
@@ -153,8 +201,8 @@ export function KontrabassMode(props: {
   // Animation: welche Saite schwingt, wie und wie lange
   const [anim, setAnim] = useState<{ s: number; pos: number; tech: KbTech; n: number; on: boolean } | null>(null);
   const animTimer = useRef(0);
-  const animate = useCallback((midi: number, t: KbTech, ms?: number) => {
-    let s = STRINGS.findIndex((x) => midi >= x.midi);
+  const animate = useCallback((midi: number, t: KbTech, ms?: number, str?: number) => {
+    let s = str ?? STRINGS.findIndex((x) => midi >= x.midi);
     if (s < 0) s = STRINGS.length - 1;
     window.clearTimeout(animTimer.current);
     setAnim((a) => ({ s, pos: Math.max(0, midi - STRINGS[s].midi), tech: t, n: (a?.n ?? 0) + 1, on: true }));
@@ -170,7 +218,7 @@ export function KontrabassMode(props: {
     const ctx = p.current.ensureCtx();
     held.current.get(id)?.();
     held.current.set(id, playKontrabass(ctx, p.current.getDest(), midi, 0.9, ctx.currentTime, tech));
-    animate(midi, tech, tech === 'arco' ? undefined : tech === 'slap' ? 500 : 900);
+    animate(midi, tech, tech === 'arco' ? undefined : tech === 'slap' ? 500 : 900, Number(cell.split('-')[0]));
     setLit(cell); setNotes((n) => [...n.slice(-15), midi]);
     p.current.onRecord({ midi, vel: 0.9, tech, dur: tech === 'arco' ? 0.8 : 0.5 });
   }, [tech, animate]);
@@ -245,7 +293,9 @@ export function KontrabassMode(props: {
         </button>
       </div>
 
-      <BassFigure anim={anim} />
+      <BassFigure anim={anim}
+        onPlay={(id, s, pos) => { setWalking(false); press(id, STRINGS[s].midi + pos, `${s}-${pos}`); }}
+        onRelease={lift} />
 
       <div className="overflow-x-auto rounded-xl border-4 border-[#5a2d0c]" style={{ background: 'linear-gradient(#24160d,#0f0906)' }}>
         <div className="min-w-[760px]">
@@ -272,7 +322,7 @@ export function KontrabassMode(props: {
 
       <p className="mt-3 mono text-sm min-h-[1.5rem]" aria-live="polite">{notes.map(kbName).join(' · ')}</p>
       <p className="mt-1 text-xs text-[var(--muted)]">
-        Griffbrett antippen oder Tasten A W S E D F T G Z H U J K (ab E1, mit Shift eine Oktave höher). Bei Arco klingt der Ton, solange du hältst.
+        Den Kontrabass selbst oder das Griffbrett darunter antippen bzw. anklicken; Ziehen spielt Läufe, unten am Steg zupfst du die zuletzt gegriffene Lage. Oder Tasten A W S E D F T G Z H U J K (ab E1, mit Shift eine Oktave höher). Bei Arco klingt der Ton, solange du hältst.
       </p>
     </section>
   );
