@@ -75,33 +75,109 @@ export function playKontrabass(ctx: BaseAudioContext, dest: AudioNode, midi: num
   return () => release(ctx.currentTime);
 }
 
+const FIGURE_CSS = `
+@keyframes kb-string { 0%,100% { transform: translateX(-3px) } 50% { transform: translateX(3px) } }
+@keyframes kb-pluck { 0% { transform: translate(0,0) } 35% { transform: translate(22px,4px) } 100% { transform: translate(0,0) } }
+@keyframes kb-slap { 0% { transform: translate(14px,-26px) } 30% { transform: translate(0,4px) } 100% { transform: translate(14px,-26px) } }
+@keyframes kb-bow { 0%,100% { transform: translateX(-34px) } 50% { transform: translateX(34px) } }
+@keyframes kb-body { 30% { transform: scale(1.018) } }
+@media (prefers-reduced-motion: reduce) { .kb-fig * { animation: none !important } }
+`;
+
+/** Gezeichneter Kontrabass: Saite schwingt, Greifhand wandert, Finger bzw. Bogen spielen. */
+function BassFigure({ anim }: { anim: { s: number; pos: number; tech: KbTech; n: number; on: boolean } | null }) {
+  const on = !!anim?.on;
+  const x = (s: number) => 109 - s * 6; // s=0 ist die G-Saite (rechts), E links
+  const stopY = 62 + (anim?.pos ?? 0) * 9;
+  const arco = anim?.tech === 'arco';
+  const move = !on ? undefined : arco ? 'kb-bow 1.1s ease-in-out infinite'
+    : anim!.tech === 'slap' ? 'kb-slap .4s ease-in' : 'kb-pluck .45s ease-out';
+  return (
+    <svg viewBox="0 0 200 360" className="kb-fig mx-auto mb-3 block h-72 sm:h-80" role="img" aria-label="Kontrabass-Animation">
+      <style>{FIGURE_CSS}</style>
+      <g key={`b${anim?.n}`} style={{ transformOrigin: '100px 250px', animation: on && !arco ? 'kb-body .35s ease-out' : undefined }}>
+        <path d="M100 130C70 130 52 142 52 168C52 190 70 196 70 214C70 232 38 240 38 278C38 318 66 336 100 336C134 336 162 318 162 278C162 240 130 232 130 214C130 196 148 190 148 168C148 142 130 130 100 130Z"
+          fill="#9a4f1c" stroke="#4a2208" strokeWidth="4" />
+        <path d="M68 222q-10 18 0 40M132 222q10 18 0 40" fill="none" stroke="#2a1204" strokeWidth="4" strokeLinecap="round" />
+      </g>
+      <path d="M100 336v20" stroke="#999" strokeWidth="4" />
+      <rect x="86" y="44" width="28" height="190" rx="4" fill="#1c100a" />
+      <path d="M92 46V22a11 11 0 1 1 16 9V46" fill="#7a3d14" stroke="#4a2208" strokeWidth="2" />
+      <path d="M92 28H78M108 40h14M92 40H78" stroke="#c9b27c" strokeWidth="4" strokeLinecap="round" />
+      <rect x="82" y="262" width="36" height="6" fill="#e8d8b0" />
+      <path d="M86 296h28l-6 34H92z" fill="#1c100a" />
+      {STRINGS.map((s, i) => {
+        const hit = on && anim!.s === i;
+        return (
+          <line key={s.name} x1={x(i)} x2={x(i)} y1="46" y2="298" stroke={hit ? '#ffb020' : '#d8c9a0'}
+            strokeWidth={1 + i * 0.5} style={{ animation: hit ? 'kb-string .07s linear infinite' : undefined }} />
+        );
+      })}
+      {/* Greifhand: wandert mit der Lage am Griffbrett */}
+      <g style={{ transform: `translateY(${stopY}px)`, transition: 'transform .12s ease-out', opacity: anim && anim.pos > 0 ? 1 : 0.45 }}>
+        <ellipse cx="74" cy="0" rx="13" ry="10" fill="#e0ac85" />
+        <path d={`M80 0H${x(anim?.s ?? 3)}`} stroke="#e0ac85" strokeWidth="7" strokeLinecap="round" />
+      </g>
+      {/* Spielhand: zupft, slappt oder führt den Bogen */}
+      <g key={`h${anim?.n}`} style={{ animation: move }}>
+        {arco ? (
+          <>
+            <path d="M46 252H160" stroke="#d9b98a" strokeWidth="4" strokeLinecap="round" />
+            <path d="M52 257H156" stroke="#f4efe0" strokeWidth="2" />
+            <ellipse cx="164" cy="255" rx="14" ry="10" fill="#e0ac85" />
+          </>
+        ) : (
+          <>
+            <ellipse cx="142" cy="238" rx="15" ry="11" fill="#e0ac85" />
+            <path d={`M134 238L${x(anim?.s ?? 1) + 3} 244`} stroke="#e0ac85" strokeWidth="8" strokeLinecap="round" />
+          </>
+        )}
+      </g>
+    </svg>
+  );
+}
+
 export function KontrabassMode(props: {
   active: boolean;
   ensureCtx: () => AudioContext;
   getDest: () => AudioNode;
   bpm: number;
   clearNonce: number;
+  playback?: { midi: number; tech: KbTech; dur: number; n: number } | null;
   onRecord: (n: KbNote) => void;
 }) {
   const [tech, setTech] = useState<KbTech>('pizz');
   const [lit, setLit] = useState<string | null>(null);
   const [notes, setNotes] = useState<number[]>([]);
   const [walking, setWalking] = useState(false);
+  // Animation: welche Saite schwingt, wie und wie lange
+  const [anim, setAnim] = useState<{ s: number; pos: number; tech: KbTech; n: number; on: boolean } | null>(null);
+  const animTimer = useRef(0);
+  const animate = useCallback((midi: number, t: KbTech, ms?: number) => {
+    let s = STRINGS.findIndex((x) => midi >= x.midi);
+    if (s < 0) s = STRINGS.length - 1;
+    window.clearTimeout(animTimer.current);
+    setAnim((a) => ({ s, pos: Math.max(0, midi - STRINGS[s].midi), tech: t, n: (a?.n ?? 0) + 1, on: true }));
+    if (ms) animTimer.current = window.setTimeout(() => setAnim((a) => a && { ...a, on: false }), ms);
+  }, []);
+  const calm = useCallback(() => setAnim((a) => a && { ...a, on: false }), []);
   const held = useRef(new Map<string, () => void>());
   const p = useRef(props); p.current = props;
 
-  const stopAll = useCallback(() => { held.current.forEach((s) => s()); held.current.clear(); setLit(null); }, []);
+  const stopAll = useCallback(() => { held.current.forEach((s) => s()); held.current.clear(); setLit(null); calm(); }, [calm]);
 
   const press = useCallback((id: string, midi: number, cell: string) => {
     const ctx = p.current.ensureCtx();
     held.current.get(id)?.();
     held.current.set(id, playKontrabass(ctx, p.current.getDest(), midi, 0.9, ctx.currentTime, tech));
+    animate(midi, tech, tech === 'arco' ? undefined : tech === 'slap' ? 500 : 900);
     setLit(cell); setNotes((n) => [...n.slice(-15), midi]);
     p.current.onRecord({ midi, vel: 0.9, tech, dur: tech === 'arco' ? 0.8 : 0.5 });
-  }, [tech]);
+  }, [tech, animate]);
   const lift = useCallback((id: string) => {
     held.current.get(id)?.(); held.current.delete(id); setLit(null);
-  }, []);
+    if (tech === 'arco' && held.current.size === 0) calm();
+  }, [tech, calm]);
 
   // Zelle zu einer Tonhöhe: möglichst tiefe Lage
   const cellFor = (midi: number) => {
@@ -139,6 +215,7 @@ export function KontrabassMode(props: {
       const ctx = p.current.ensureCtx();
       const midi = WALK[i % WALK.length];
       playKontrabass(ctx, p.current.getDest(), midi, i % 4 === 0 ? 0.95 : 0.75, ctx.currentTime, 'pizz', (60 / props.bpm) * 1.15);
+      animate(midi, 'pizz', (60 / props.bpm) * 800);
       setLit(cellFor(midi)); setNotes((n) => [...n.slice(-15), midi]);
       i++;
     };
@@ -146,6 +223,11 @@ export function KontrabassMode(props: {
     const id = window.setInterval(tick, 60000 / props.bpm);
     return () => { window.clearInterval(id); setLit(null); };
   }, [walking, props.bpm]);
+
+  useEffect(() => {
+    const n = props.playback;
+    if (props.active && n) animate(n.midi, n.tech, Math.max(250, n.dur * 1000));
+  }, [props.playback?.n]);
 
   const chip = (on: boolean) => `px-4 py-2.5 rounded-xl font-bold text-sm border transition active:scale-95 ${on
     ? 'bg-[var(--amber)] text-black border-[var(--amber)]' : 'bg-[var(--panel2)] border-[var(--line)]'}`;
@@ -162,6 +244,8 @@ export function KontrabassMode(props: {
           {walking ? '■ Stopp' : '▶ Walking Bass (Blues in F)'}
         </button>
       </div>
+
+      <BassFigure anim={anim} />
 
       <div className="overflow-x-auto rounded-xl border-4 border-[#5a2d0c]" style={{ background: 'linear-gradient(#24160d,#0f0906)' }}>
         <div className="min-w-[760px]">

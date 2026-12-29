@@ -6,7 +6,7 @@ import { Knob } from '../components/Knob';
 import { DeviceLayer } from '../core/device-mode';
 import { BLAUEN_TITLE, INSTRUMENTS, Instrument, KEY_MAP, LiveNote, MIDI_TO_KEY, NOTE_NAMES, PAD_COLORS, PAD_KEYS, PAD_SOUNDS_A, PAD_SOUNDS_B, RecEvent, SEQ_PRESETS, SEQ_TRACKS, SONGS, Song, freq, isBlack, noteName } from '../core/piano-data';
 import { BLECH_FILLINGS, BLECH_SONGS, BLECH_STICKS, BLECH_TYPES, BLECH_ZONES, BLECH_ZONE_LIST, BlechFillingId, BlechSheet, BlechSheetNote, BlechStickId, BlechTypeId, BlechZone, blechTypeOf, playBlechSound } from '../instruments/blechtrommel/index';
-import { KontrabassMode, playKontrabass, KbTech } from '../instruments/kontrabass/index';
+import { KontrabassMode, playKontrabass, KbTech, KbNote } from '../instruments/kontrabass/index';
 import { BassLiveNote, BassMode, playBassNote } from '../instruments/e-bass/index';
 import { GUITAR_AMPS, GUITAR_CHORDS, GUITAR_COLORS, GUITAR_PRESETS, GUITAR_SONGS, GUITAR_TUNINGS, GUITAR_TYPES, GuitarAmpId, GuitarColorId, GuitarFxState, GuitarLiveNote, GuitarSheet, GuitarSheetNote, GuitarTab, GuitarTuningId, GuitarTypeId, GuitarVoice, driveCurve, gStringName, guitarTuningOf, guitarTypeOf, playGuitarNote } from '../instruments/e-gitarre/index';
 import { VTechnique, VVariant, VVoice, V_DYNAMICS, V_SONGS, V_STRINGS, V_TECHNIQUES, V_VARIANTS, bestStringPos, encodeWAV, fingerFor, startViolinTone } from '../instruments/geige/index';
@@ -464,6 +464,7 @@ export default function App() {
   const gStrumZoneRef = useRef<{ y: number; t: number; lastString: number }>({ y: -1, t: 0, lastString: -1 });
   const gTapTimesRef = useRef<number[]>([]);
   const bassLiveRef = useRef<BassLiveNote[]>([]);
+  const [kbFx, setKbFx] = useState<(Omit<KbNote, 'vel'> & { n: number }) | null>(null);
   const fluteLiveRef = useRef<FluteLiveNote[]>([]);
   const trumpetLiveRef = useRef<TrumpetLiveNote[]>([]);
 
@@ -3146,6 +3147,8 @@ export default function App() {
           setLastNote(noteName(ev.midi));
         } else if (ev.type === 'kontrabass' && ev.midi !== undefined) {
           playKontrabass(ctx, masterRef.current!.input, ev.midi, ev.vel, ctx.currentTime, (ev.technique as KbTech) || 'pizz', ev.dur);
+          const kb = { midi: ev.midi, tech: (ev.technique as KbTech) || 'pizz', dur: ev.dur };
+          setKbFx((f) => ({ ...kb, n: (f?.n ?? 0) + 1 }));
           setLastNote(noteName(ev.midi));
         } else if (ev.type === 'trumpet' && ev.midi !== undefined) {
           const tType = ev.trumpetType || 'bb';
@@ -3333,6 +3336,20 @@ export default function App() {
         startTrumpetTone(off, master, ev.midi + trumpetTypeOf(tType).transpose, ev.vel, {
           typeId: tType, mute: ev.mute || 'offen', brightness: 58, breathAmt: 34, vibratoDepth: 16, hand: 0.65,
         }, ev.t, Math.max(0.25, ev.dur));
+      } else if (ev.type === 'bass' && ev.midi !== undefined) {
+        playBassNote(off, master, ev.midi, ev.vel, ev.t, {
+          typeId: ev.bassType || 'jazz', tech: ev.technique, dur: Math.max(0.35, ev.dur), simple: true,
+        });
+      } else if (ev.type === 'flute' && ev.midi !== undefined) {
+        startFluteTone(off, master, ev.midi, ev.vel, {
+          typeId: ev.fluteType || 'silber', breathiness: 35, brightness: 55, vibratoDepth: 12,
+          technique: ev.technique === 'Whistle Tones' ? 'Normal' : (ev.technique as string) || 'Normal',
+          whistle: ev.technique === 'Whistle Tones',
+        }, ev.t, Math.max(0.3, ev.dur));
+      } else if (ev.type === 'harp' && ev.midi !== undefined) {
+        playHarpTone(off, master, ev.midi, ev.vel, ev.t);
+      } else if (ev.type === 'xylo' && ev.midi !== undefined) {
+        playXyloTone(off, master, ev.midi, ev.vel, ev.t, ev.variant || 'xylophon', true);
       } else if (ev.type === 'kontrabass' && ev.midi !== undefined) {
         playKontrabass(off, master, ev.midi, ev.vel, ev.t, (ev.technique as KbTech) || 'pizz', ev.dur);
       } else if (ev.type === 'drum' && ev.piece) {
@@ -8396,6 +8413,7 @@ export default function App() {
         {view === 'kontrabass' && (
           <KontrabassMode
             active={view === 'kontrabass'}
+            playback={kbFx}
             ensureCtx={ensureCtx}
             getDest={() => masterRef.current!.input}
             bpm={bpm}
