@@ -7,6 +7,7 @@ import { DeviceLayer } from '../core/device-mode';
 import { BLAUEN_TITLE, INSTRUMENTS, Instrument, KEY_MAP, LiveNote, MIDI_TO_KEY, NOTE_NAMES, PAD_COLORS, PAD_KEYS, PAD_SOUNDS_A, PAD_SOUNDS_B, RecEvent, SEQ_PRESETS, SEQ_TRACKS, SONGS, Song, freq, isBlack, noteName } from '../core/piano-data';
 import { BLECH_FILLINGS, BLECH_SONGS, BLECH_STICKS, BLECH_TYPES, BLECH_ZONES, BLECH_ZONE_LIST, BlechFillingId, BlechSheet, BlechSheetNote, BlechStickId, BlechTypeId, BlechZone, blechTypeOf, playBlechSound } from '../instruments/blechtrommel/index';
 import { KontrabassMode, playKontrabass, KbTech, KbNote } from '../instruments/kontrabass/index';
+import { FagottMode, playFagott, FgTech, FgNote } from '../instruments/fagott/index';
 import { BassLiveNote, BassMode, playBassNote } from '../instruments/e-bass/index';
 import { GUITAR_AMPS, GUITAR_CHORDS, GUITAR_COLORS, GUITAR_PRESETS, GUITAR_SONGS, GUITAR_TUNINGS, GUITAR_TYPES, GuitarAmpId, GuitarColorId, GuitarFxState, GuitarLiveNote, GuitarSheet, GuitarSheetNote, GuitarTab, GuitarTuningId, GuitarTypeId, GuitarVoice, driveCurve, gStringName, guitarTuningOf, guitarTypeOf, playGuitarNote } from '../instruments/e-gitarre/index';
 import { VTechnique, VVariant, VVoice, V_DYNAMICS, V_SONGS, V_STRINGS, V_TECHNIQUES, V_VARIANTS, bestStringPos, encodeWAV, fingerFor, startViolinTone } from '../instruments/geige/index';
@@ -48,7 +49,7 @@ const KIT_LAYOUT: { piece: PieceId; left: number; top: number; w: number; h: num
 
 export default function App() {
   const tabStripRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<'piano' | 'drums' | 'violin' | 'sax' | 'blech' | 'tongue' | 'guitar' | 'bass' | 'tubes' | 'trumpet' | 'flute' | 'harp' | 'xylo' | 'kontrabass'>('trumpet');
+  const [view, setView] = useState<'piano' | 'drums' | 'violin' | 'sax' | 'blech' | 'tongue' | 'guitar' | 'bass' | 'tubes' | 'trumpet' | 'flute' | 'harp' | 'xylo' | 'kontrabass' | 'fagott'>('trumpet');
   const [harpHead, setHarpHead] = useState({ title: 'Harfen-Freemode', sub: 'Goldene Harfe · C-Saiten rot, F-Saiten blau – zupfen oder Glissando ziehen, Notenblatt füllt sich live.' });
   const [harpClearNonce, setHarpClearNonce] = useState(0);
   const [xyloHead, setXyloHead] = useState({ title: 'Xylophon-Freemode', sub: 'Xylophon Holz · XXL-Stäbe – schlagen, Notenblatt füllt sich live.' });
@@ -464,6 +465,7 @@ export default function App() {
   const gStrumZoneRef = useRef<{ y: number; t: number; lastString: number }>({ y: -1, t: 0, lastString: -1 });
   const gTapTimesRef = useRef<number[]>([]);
   const bassLiveRef = useRef<BassLiveNote[]>([]);
+  const [fgFx, setFgFx] = useState<(Pick<FgNote, 'midi' | 'dur'> & { n: number }) | null>(null);
   const [kbFx, setKbFx] = useState<(Omit<KbNote, 'vel'> & { n: number }) | null>(null);
   const fluteLiveRef = useRef<FluteLiveNote[]>([]);
   const trumpetLiveRef = useRef<TrumpetLiveNote[]>([]);
@@ -760,7 +762,7 @@ export default function App() {
       if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA'
         || (e.target as HTMLElement)?.tagName === 'SELECT') return;
       if (e.repeat) return;
-      if (viewRef.current === 'bass' || viewRef.current === 'kontrabass') return; /* eigene Tastatur-Belegung */
+      if (viewRef.current === 'bass' || viewRef.current === 'kontrabass' || viewRef.current === 'fagott') return; /* eigene Tastatur-Belegung */
       if (viewRef.current === 'guitar') {
         const k = e.key.toLowerCase();
         if (e.key === 'ArrowDown') { e.preventDefault(); gStrumRef.current('down', 0.92); return; }
@@ -3004,7 +3006,7 @@ export default function App() {
         dur: Math.max(0.3, n.dur * secPerBeat), vel: 0.9, valves: n.valves,
       }));
     }
-    if (viewRef.current === 'kontrabass') return [];
+    if (viewRef.current === 'kontrabass' || viewRef.current === 'fagott') return [];
     if (viewRef.current === 'bass') {
       return bassLiveRef.current.flatMap((n) => n.notes.map((nn) => ({
         t: n.start * secPerBeat, type: 'bass' as const, midi: nn.midi,
@@ -3144,6 +3146,11 @@ export default function App() {
           playBassNote(ctx, masterRef.current!.input, ev.midi, ev.vel, ctx.currentTime, {
             typeId: ev.bassType || 'jazz', tech: ev.technique, dur: Math.max(0.35, ev.dur), simple: true,
           });
+          setLastNote(noteName(ev.midi));
+        } else if (ev.type === 'fagott' && ev.midi !== undefined) {
+          playFagott(ctx, masterRef.current!.input, ev.midi, ev.vel, ctx.currentTime, (ev.technique as FgTech) || 'legato', ev.dur);
+          const fg = { midi: ev.midi, dur: ev.dur };
+          setFgFx((f) => ({ ...fg, n: (f?.n ?? 0) + 1 }));
           setLastNote(noteName(ev.midi));
         } else if (ev.type === 'kontrabass' && ev.midi !== undefined) {
           playKontrabass(ctx, masterRef.current!.input, ev.midi, ev.vel, ctx.currentTime, (ev.technique as KbTech) || 'pizz', ev.dur);
@@ -3350,6 +3357,8 @@ export default function App() {
         playHarpTone(off, master, ev.midi, ev.vel, ev.t);
       } else if (ev.type === 'xylo' && ev.midi !== undefined) {
         playXyloTone(off, master, ev.midi, ev.vel, ev.t, ev.variant || 'xylophon', true);
+      } else if (ev.type === 'fagott' && ev.midi !== undefined) {
+        playFagott(off, master, ev.midi, ev.vel, ev.t, (ev.technique as FgTech) || 'legato', ev.dur);
       } else if (ev.type === 'kontrabass' && ev.midi !== undefined) {
         playKontrabass(off, master, ev.midi, ev.vel, ev.t, (ev.technique as KbTech) || 'pizz', ev.dur);
       } else if (ev.type === 'drum' && ev.piece) {
@@ -7490,7 +7499,7 @@ export default function App() {
     : view === 'tongue' ? (tongueMode === 'song' ? tongueSong.title : BLAUEN_TITLE)
     : view === 'guitar' ? (gMode === 'song' ? gSong.title : BLAUEN_TITLE)
     : view === 'bass' ? bassHead.title
-    : view === 'kontrabass' ? BLAUEN_TITLE
+    : view === 'kontrabass' || view === 'fagott' ? BLAUEN_TITLE
     : view === 'trumpet' ? (trumpetHead.title === 'TROMPETE' ? BLAUEN_TITLE : trumpetHead.title)
     : view === 'flute' ? fluteHead.title
     : view === 'harp' ? harpHead.title
@@ -7586,6 +7595,12 @@ export default function App() {
                 ? 'bg-gradient-to-r from-[#5a2d0c] to-[#b5651d] text-white shadow-[0_0_24px_rgba(232,50,30,.55)]' : 'text-[var(--muted)] hover:text-white'}`}>
               <AudioLines size={18} className="shrink-0 hidden sm:block" /> KONTRABASS
             </button>
+            <button role="tab" aria-selected={view === 'fagott'}
+              onClick={() => { setView('fagott'); stopListen(); learnRef.current.active = false; setPlayState('idle'); stopGroove(); setGrooveState('idle'); stopAllViolin(); setVPlayState('idle'); stopAllSax(); setSaxPlayState('idle'); setSaxBacking('aus'); stopBlech(); setBlechPlayState('idle'); setBlechBacking('aus'); ensureCtx(); }}
+              className={`min-w-0 inline-flex items-center justify-center gap-1 sm:gap-2 px-0.5 sm:px-5 py-3 rounded-xl font-bold sm:tracking-[0.1em] text-[8px] sm:text-base transition active:scale-95 ${view === 'fagott'
+                ? 'bg-gradient-to-r from-[#5a2d0c] to-[#b5651d] text-white shadow-[0_0_24px_rgba(232,50,30,.55)]' : 'text-[var(--muted)] hover:text-white'}`}>
+              <AudioLines size={18} className="shrink-0 hidden sm:block" /> FAGOTT
+            </button>
             <button role="tab" aria-selected={view === 'tubes'}
               onClick={() => { setView('tubes'); stopListen(); learnRef.current.active = false; setPlayState('idle'); stopGroove(); setGrooveState('idle'); stopAllViolin(); setVPlayState('idle'); stopAllSax(); setSaxPlayState('idle'); setSaxBacking('aus'); stopBlech(); setBlechPlayState('idle'); setBlechBacking('aus'); ensureCtx(); }}
               className={`relative min-w-0 inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-5 py-3 rounded-xl font-bold sm:tracking-[0.1em] text-[10px] sm:text-base transition active:scale-95 ${view === 'tubes'
@@ -7642,6 +7657,8 @@ export default function App() {
                         ? (tongueMode === 'free' ? 'Tongue-Drum-Freemode' : tongueSong.title)
                         : view === 'guitar'
                           ? (gMode === 'free' ? 'E-Gitarren-Freemode' : gSong.title)
+                          : view === 'fagott'
+                            ? 'Fagott'
                           : view === 'kontrabass'
                             ? 'Kontrabass'
                           : view === 'bass'
@@ -7683,6 +7700,8 @@ export default function App() {
                           ? (gMode === 'free'
                             ? `${guitarTypeOf(gType).label} · ${guitarTuningOf(gTuning).label} – Riffs, Akkorde und Soli, Tab & Notation füllen sich live.`
                             : `${gSong.artist} · ${gSong.level} · ${gSong.keyLabel} · Preset ${gSong.preset}`)
+                          : view === 'fagott'
+                            ? 'Doppelrohrblatt – Klappen antippen oder per Tastatur spielen.'
                           : view === 'kontrabass'
                             ? 'Vier Saiten E-A-D-G, bundlos – zupfen, streichen oder slappen.'
                           : view === 'bass'
@@ -7716,6 +7735,8 @@ export default function App() {
                         ? <span className="uppercase">{tongueRoot}-{tongueScaleDef.label} · {tongueCount} Zungen</span>
                         : view === 'guitar'
                           ? <span className="uppercase">{guitarTypeOf(gType).label} · {guitarTuningOf(gTuning).label}</span>
+                          : view === 'fagott'
+                            ? <span className="uppercase">Fagott</span>
                           : view === 'kontrabass'
                             ? <span className="uppercase">Kontrabass</span>
                           : view === 'bass'
@@ -8376,7 +8397,7 @@ export default function App() {
           tongueSection
         ) : view === 'guitar' ? (
           guitarSection
-        ) : view === 'bass' ? null : view === 'kontrabass' ? null : view === 'tubes' ? null : view === 'flute' ? null : view === 'trumpet' ? null : view === 'harp' ? null : view === 'xylo' ? null : (
+        ) : view === 'bass' ? null : view === 'kontrabass' || view === 'fagott' ? null : view === 'tubes' ? null : view === 'flute' ? null : view === 'trumpet' ? null : view === 'harp' ? null : view === 'xylo' ? null : (
           blechSection
         )}
 
@@ -8406,6 +8427,27 @@ export default function App() {
                 return rec;
               }
               return undefined;
+            }}
+          />
+        )}
+
+        {view === 'fagott' && (
+          <FagottMode
+            active={view === 'fagott'}
+            playback={fgFx}
+            ensureCtx={ensureCtx}
+            getDest={() => masterRef.current!.input}
+            bpm={bpm}
+            clearNonce={bassClearNonce}
+            onRecord={(n) => {
+              setLastNote(noteName(n.midi));
+              if (recordingRef.current && ctxRef.current) {
+                eventsRef.current.push({
+                  t: Math.max(0, ctxRef.current.currentTime - recStartRef.current - n.ago), type: 'fagott',
+                  midi: n.midi, dur: n.dur, vel: n.vel, technique: n.tech,
+                });
+                setEventCount(eventsRef.current.length);
+              }
             }}
           />
         )}
