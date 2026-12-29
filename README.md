@@ -5,7 +5,7 @@ Zusammenführung von `djs7` und `unimusi`.
 | Seite | Inhalt | Quellcode |
 |---|---|---|
 | `/` | Startseite | `index.html` |
-| `/studio/` | Musik Studio XXL (13 Instrumente) | `src/app`, `src/instruments` |
+| `/studio/` | Musik Studio XXL (14 Instrumente) | `src/app`, `src/instruments` |
 | `/dj/` | DJ Notfall-Studio | `src/dj` |
 | `/party-chaos.html` | Party + Bass Chaos | `public/` |
 

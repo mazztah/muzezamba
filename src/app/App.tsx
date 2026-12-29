@@ -6,6 +6,7 @@ import { Knob } from '../components/Knob';
 import { DeviceLayer } from '../core/device-mode';
 import { BLAUEN_TITLE, INSTRUMENTS, Instrument, KEY_MAP, LiveNote, MIDI_TO_KEY, NOTE_NAMES, PAD_COLORS, PAD_KEYS, PAD_SOUNDS_A, PAD_SOUNDS_B, RecEvent, SEQ_PRESETS, SEQ_TRACKS, SONGS, Song, freq, isBlack, noteName } from '../core/piano-data';
 import { BLECH_FILLINGS, BLECH_SONGS, BLECH_STICKS, BLECH_TYPES, BLECH_ZONES, BLECH_ZONE_LIST, BlechFillingId, BlechSheet, BlechSheetNote, BlechStickId, BlechTypeId, BlechZone, blechTypeOf, playBlechSound } from '../instruments/blechtrommel/index';
+import { KontrabassMode, playKontrabass, KbTech } from '../instruments/kontrabass/index';
 import { BassLiveNote, BassMode, playBassNote } from '../instruments/e-bass/index';
 import { GUITAR_AMPS, GUITAR_CHORDS, GUITAR_COLORS, GUITAR_PRESETS, GUITAR_SONGS, GUITAR_TUNINGS, GUITAR_TYPES, GuitarAmpId, GuitarColorId, GuitarFxState, GuitarLiveNote, GuitarSheet, GuitarSheetNote, GuitarTab, GuitarTuningId, GuitarTypeId, GuitarVoice, driveCurve, gStringName, guitarTuningOf, guitarTypeOf, playGuitarNote } from '../instruments/e-gitarre/index';
 import { VTechnique, VVariant, VVoice, V_DYNAMICS, V_SONGS, V_STRINGS, V_TECHNIQUES, V_VARIANTS, bestStringPos, encodeWAV, fingerFor, startViolinTone } from '../instruments/geige/index';
@@ -47,7 +48,7 @@ const KIT_LAYOUT: { piece: PieceId; left: number; top: number; w: number; h: num
 
 export default function App() {
   const tabStripRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<'piano' | 'drums' | 'violin' | 'sax' | 'blech' | 'tongue' | 'guitar' | 'bass' | 'tubes' | 'trumpet' | 'flute' | 'harp' | 'xylo'>('trumpet');
+  const [view, setView] = useState<'piano' | 'drums' | 'violin' | 'sax' | 'blech' | 'tongue' | 'guitar' | 'bass' | 'tubes' | 'trumpet' | 'flute' | 'harp' | 'xylo' | 'kontrabass'>('trumpet');
   const [harpHead, setHarpHead] = useState({ title: 'Harfen-Freemode', sub: 'Goldene Harfe · C-Saiten rot, F-Saiten blau – zupfen oder Glissando ziehen, Notenblatt füllt sich live.' });
   const [harpClearNonce, setHarpClearNonce] = useState(0);
   const [xyloHead, setXyloHead] = useState({ title: 'Xylophon-Freemode', sub: 'Xylophon Holz · XXL-Stäbe – schlagen, Notenblatt füllt sich live.' });
@@ -758,7 +759,7 @@ export default function App() {
       if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA'
         || (e.target as HTMLElement)?.tagName === 'SELECT') return;
       if (e.repeat) return;
-      if (viewRef.current === 'bass') return; /* E-Bass hat eigene Tastatur-Belegung */
+      if (viewRef.current === 'bass' || viewRef.current === 'kontrabass') return; /* eigene Tastatur-Belegung */
       if (viewRef.current === 'guitar') {
         const k = e.key.toLowerCase();
         if (e.key === 'ArrowDown') { e.preventDefault(); gStrumRef.current('down', 0.92); return; }
@@ -3002,6 +3003,7 @@ export default function App() {
         dur: Math.max(0.3, n.dur * secPerBeat), vel: 0.9, valves: n.valves,
       }));
     }
+    if (viewRef.current === 'kontrabass') return [];
     if (viewRef.current === 'bass') {
       return bassLiveRef.current.flatMap((n) => n.notes.map((nn) => ({
         t: n.start * secPerBeat, type: 'bass' as const, midi: nn.midi,
@@ -3141,6 +3143,9 @@ export default function App() {
           playBassNote(ctx, masterRef.current!.input, ev.midi, ev.vel, ctx.currentTime, {
             typeId: ev.bassType || 'jazz', tech: ev.technique, dur: Math.max(0.35, ev.dur), simple: true,
           });
+          setLastNote(noteName(ev.midi));
+        } else if (ev.type === 'kontrabass' && ev.midi !== undefined) {
+          playKontrabass(ctx, masterRef.current!.input, ev.midi, ev.vel, ctx.currentTime, (ev.technique as KbTech) || 'pizz', ev.dur);
           setLastNote(noteName(ev.midi));
         } else if (ev.type === 'trumpet' && ev.midi !== undefined) {
           const tType = ev.trumpetType || 'bb';
@@ -3328,6 +3333,8 @@ export default function App() {
         startTrumpetTone(off, master, ev.midi + trumpetTypeOf(tType).transpose, ev.vel, {
           typeId: tType, mute: ev.mute || 'offen', brightness: 58, breathAmt: 34, vibratoDepth: 16, hand: 0.65,
         }, ev.t, Math.max(0.25, ev.dur));
+      } else if (ev.type === 'kontrabass' && ev.midi !== undefined) {
+        playKontrabass(off, master, ev.midi, ev.vel, ev.t, (ev.technique as KbTech) || 'pizz', ev.dur);
       } else if (ev.type === 'drum' && ev.piece) {
         playKitSound(off, master, ev.piece as PieceId, ev.vel, ev.t,
           (ev.kit as KitName) || kit, mixer, tuning);
@@ -7466,6 +7473,7 @@ export default function App() {
     : view === 'tongue' ? (tongueMode === 'song' ? tongueSong.title : BLAUEN_TITLE)
     : view === 'guitar' ? (gMode === 'song' ? gSong.title : BLAUEN_TITLE)
     : view === 'bass' ? bassHead.title
+    : view === 'kontrabass' ? BLAUEN_TITLE
     : view === 'trumpet' ? (trumpetHead.title === 'TROMPETE' ? BLAUEN_TITLE : trumpetHead.title)
     : view === 'flute' ? fluteHead.title
     : view === 'harp' ? harpHead.title
@@ -7555,6 +7563,12 @@ export default function App() {
                 ? 'bg-gradient-to-r from-[#7a1408] to-[var(--red)] text-white shadow-[0_0_24px_rgba(232,50,30,.55)]' : 'text-[var(--muted)] hover:text-white'}`}>
               <AudioLines size={18} className="shrink-0 hidden sm:block" /> E-BASS
             </button>
+            <button role="tab" aria-selected={view === 'kontrabass'}
+              onClick={() => { setView('kontrabass'); stopListen(); learnRef.current.active = false; setPlayState('idle'); stopGroove(); setGrooveState('idle'); stopAllViolin(); setVPlayState('idle'); stopAllSax(); setSaxPlayState('idle'); setSaxBacking('aus'); stopBlech(); setBlechPlayState('idle'); setBlechBacking('aus'); ensureCtx(); }}
+              className={`min-w-0 inline-flex items-center justify-center gap-1 sm:gap-2 px-0.5 sm:px-5 py-3 rounded-xl font-bold sm:tracking-[0.1em] text-[8px] sm:text-base transition active:scale-95 ${view === 'kontrabass'
+                ? 'bg-gradient-to-r from-[#5a2d0c] to-[#b5651d] text-white shadow-[0_0_24px_rgba(232,50,30,.55)]' : 'text-[var(--muted)] hover:text-white'}`}>
+              <AudioLines size={18} className="shrink-0 hidden sm:block" /> KONTRABASS
+            </button>
             <button role="tab" aria-selected={view === 'tubes'}
               onClick={() => { setView('tubes'); stopListen(); learnRef.current.active = false; setPlayState('idle'); stopGroove(); setGrooveState('idle'); stopAllViolin(); setVPlayState('idle'); stopAllSax(); setSaxPlayState('idle'); setSaxBacking('aus'); stopBlech(); setBlechPlayState('idle'); setBlechBacking('aus'); ensureCtx(); }}
               className={`relative min-w-0 inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-5 py-3 rounded-xl font-bold sm:tracking-[0.1em] text-[10px] sm:text-base transition active:scale-95 ${view === 'tubes'
@@ -7611,6 +7625,8 @@ export default function App() {
                         ? (tongueMode === 'free' ? 'Tongue-Drum-Freemode' : tongueSong.title)
                         : view === 'guitar'
                           ? (gMode === 'free' ? 'E-Gitarren-Freemode' : gSong.title)
+                          : view === 'kontrabass'
+                            ? 'Kontrabass'
                           : view === 'bass'
                             ? bassHead.title
                             : view === 'trumpet'
@@ -7650,6 +7666,8 @@ export default function App() {
                           ? (gMode === 'free'
                             ? `${guitarTypeOf(gType).label} · ${guitarTuningOf(gTuning).label} – Riffs, Akkorde und Soli, Tab & Notation füllen sich live.`
                             : `${gSong.artist} · ${gSong.level} · ${gSong.keyLabel} · Preset ${gSong.preset}`)
+                          : view === 'kontrabass'
+                            ? 'Vier Saiten E-A-D-G, bundlos – zupfen, streichen oder slappen.'
                           : view === 'bass'
                             ? bassHead.sub
                             : view === 'trumpet'
@@ -7681,6 +7699,8 @@ export default function App() {
                         ? <span className="uppercase">{tongueRoot}-{tongueScaleDef.label} · {tongueCount} Zungen</span>
                         : view === 'guitar'
                           ? <span className="uppercase">{guitarTypeOf(gType).label} · {guitarTuningOf(gTuning).label}</span>
+                          : view === 'kontrabass'
+                            ? <span className="uppercase">Kontrabass</span>
                           : view === 'bass'
                             ? <span className="uppercase">E-Bass · {bassHead.title}</span>
                             : view === 'flute'
@@ -8339,7 +8359,7 @@ export default function App() {
           tongueSection
         ) : view === 'guitar' ? (
           guitarSection
-        ) : view === 'bass' ? null : view === 'tubes' ? null : view === 'flute' ? null : view === 'trumpet' ? null : view === 'harp' ? null : view === 'xylo' ? null : (
+        ) : view === 'bass' ? null : view === 'kontrabass' ? null : view === 'tubes' ? null : view === 'flute' ? null : view === 'trumpet' ? null : view === 'harp' ? null : view === 'xylo' ? null : (
           blechSection
         )}
 
@@ -8369,6 +8389,26 @@ export default function App() {
                 return rec;
               }
               return undefined;
+            }}
+          />
+        )}
+
+        {view === 'kontrabass' && (
+          <KontrabassMode
+            active={view === 'kontrabass'}
+            ensureCtx={ensureCtx}
+            getDest={() => masterRef.current!.input}
+            bpm={bpm}
+            clearNonce={bassClearNonce}
+            onRecord={(n) => {
+              setLastNote(noteName(n.midi));
+              if (recordingRef.current && ctxRef.current) {
+                eventsRef.current.push({
+                  t: Math.max(0, ctxRef.current.currentTime - recStartRef.current), type: 'kontrabass',
+                  midi: n.midi, dur: n.dur, vel: n.vel, technique: n.tech,
+                });
+                setEventCount(eventsRef.current.length);
+              }
             }}
           />
         )}

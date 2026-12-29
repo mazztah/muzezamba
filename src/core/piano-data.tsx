@@ -99,7 +99,7 @@ export const MIDI_TO_KEY: Record<number, string> = {};
 Object.entries(KEY_MAP).forEach(([k, v]) => { MIDI_TO_KEY[v] = k.toUpperCase(); });
 
 export type RecEvent = {
-  t: number; type: 'note' | 'drum' | 'violin' | 'sax' | 'blech' | 'tongue' | 'guitar' | 'bass' | 'flute' | 'trumpet' | 'harp' | 'xylo'; midi?: number; pad?: string; bank?: 'A' | 'B'; fluteType?: string;
+  t: number; type: 'note' | 'drum' | 'violin' | 'sax' | 'blech' | 'tongue' | 'guitar' | 'bass' | 'flute' | 'trumpet' | 'harp' | 'xylo' | 'kontrabass'; midi?: number; pad?: string; bank?: 'A' | 'B'; fluteType?: string;
   bassType?: string; trumpetType?: string; mute?: string; valves?: string;
   dur: number; vel: number; instrument?: string; piece?: string; kit?: string;
   technique?: string; variant?: string; stringIdx?: number; cents?: number;
